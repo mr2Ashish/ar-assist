@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Aryavarta AR-Assist | Live Remote Support</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root { --brand: #0ea5e9; --dark: #0f172a; --panel: #1e293b; --accent: #22c55e; --danger: #ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--dark); color: #f8fafc; overflow-x: hidden; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--panel); border-bottom: 1px solid #334155; }
+    .badge { background: var(--brand); color: #000; font-weight: 700; padding: 3px 8px; border-radius: 6px; font-size: 12px; }
+    .container { max-width: 960px; margin: 16px auto; padding: 0 12px; }
+    .card { background: var(--panel); border-radius: 12px; padding: 16px; margin-bottom: 14px; border: 1px solid #334155; }
+    input, select, textarea { width: 100%; padding: 10px; margin: 6px 0 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    button { padding: 10px 14px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; background: var(--brand); color: #000; }
+    button.sec { background: #334155; color: #fff; }
+    button.danger { background: var(--danger); color: #fff; }
+    button.ok { background: var(--accent); color: #000; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .hidden { display: none !important; }
+
+    /* AR Stage */
+    #stageWrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; touch-action: none; }
+    #videoFeed, #freezeCanvas, #arCanvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    #freezeCanvas { z-index: 2; display: none; }
+    #eplanOverlay { position: absolute; z-index: 3; top: 10%; left: 10%; width: 55%; opacity: 0.65; pointer-events: none; display: none; border: 2px dashed #38bdf8; border-radius: 6px; }
+    #arCanvas { z-index: 4; cursor: crosshair; }
+    .hud { position: absolute; top: 10px; left: 10px; z-index: 5; background: rgba(15,23,42,0.8); padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>ARYAVARTA AR-ASSIST</strong> <span class="badge">LIVE</span></div>
+    <div id="connStatus" style="font-size:13px; color:#94a3b8;">Offline</div>
+  </header>
+
+  <div class="container">
+    <!-- Setup / Login Card -->
+    <div id="setupCard" class="card">
+      <div class="row" style="margin-bottom:12px;">
+        <button id="btnModeTech" onclick="setRole('tech')">1. Site Electrician (Camera)</button>
+        <button id="btnModeEng" class="sec" onclick="setRole('eng')">2. Pune Engineer (AR Control)</button>
+      </div>
+
+      <!-- Electrician Form -->
+      <div id="techForm">
+        <label>Client ID &amp; AMC PIN</label>
+        <div class="row">
+          <input id="clientId" placeholder="Client ID (e.g. AA-SUG-01)" style="flex:1" />
+          <input id="clientPin" type="password" placeholder="4-Digit PIN" style="flex:1" />
+        </div>
+        <div class="row">
+          <input id="assetId" placeholder="Panel / Asset Serial No. (e.g. MCC-04)" style="flex:1" />
+          <input id="techName" placeholder="Electrician Name" style="flex:1" />
+        </div>
+        <select id="faultCat">
+          <option value="PLC I/O Fault">PLC I/O / Communication Fault</option>
+          <option value="VFD Parameter / Trip">VFD Parameter / Trip Fault</option>
+          <option value="Relay / Contactor">Relay / MCB / Contactor Issue</option>
+          <option value="Field Sensor / 4-20mA">Field Sensor / 4-20mA Loop</option>
+        </select>
+        <button class="ok" onclick="startElectricianSession()">Verify AMC &amp; Start Live Camera</button>
+      </div>
+
+      <!-- Engineer Form -->
+      <div id="engForm" class="hidden">
+        <input id="engName" placeholder="Senior Engineer Name (e.g. Sumit Sir / Bhushan)" />
+        <input id="joinRoomCode" placeholder="Enter Electrician Room Code (e.g. ARY-4821)" />
+        <button class="ok" onclick="joinAsEngineer()">Connect to Site Camera</button>
+      </div>
+    </div>
+
+    <!-- Active Room Info Bar -->
+    <div id="roomBanner" class="card hidden">
+      <div class="row" style="justify-content:space-between;">
+        <div>Room Code: <strong id="displayRoomCode" style="color:#38bdf8;font-size:18px;"></strong></div>
+        <div class="row">
+          <button class="sec" onclick="shareWhatsApp()">Share on WhatsApp</button>
+          <button class="danger" onclick="openCloseModal()">End &amp; Log to Sheet</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Video + AR Canvas Stage -->
+    <div id="stageSection" class="hidden">
+      <div id="stageWrap">
+        <div class="hud" id="hudLabel">Waiting for stream...</div>
+        <video id="videoFeed" autoplay playsinline></video>
+        <canvas id="freezeCanvas"></canvas>
+        <img id="eplanOverlay" crossorigin="anonymous" alt="E-Plan Snippet" />
+        <canvas id="arCanvas"></canvas>
+      </div>
+
+      <!-- Engineer AR Controls -->
+      <div id="engToolbar" class="card hidden" style="margin-top:12px;">
+        <div class="row">
+          <button onclick="setTool('arrow')">Neon Arrow</button>
+          <button onclick="setTool('pin')">Step Pin (#)</button>
+          <button onclick="setTool('free')">Freehand</button>
+          <input type="color" id="drawColor" value="#22c55e" style="width:44px;height:38px;padding:2px;margin:0;" />
+          <button class="sec" onclick="clearAR(true)">Clear AR</button>
+          <button class="sec" id="btnFreeze" onclick="toggleFreeze()">Freeze Frame</button>
+          <button class="sec" onclick="toggleRemoteTorch()">Remote Torch</button>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <select id="eplanSelect" style="flex:2;margin:0;" onchange="pushEplanOverlay()">
+            <option value="">-- Overlay E-Plan Wiring Snippet --</option>
+          </select>
+          <label style="font-size:12px;">Opacity</label>
+          <input type="range" id="eplanOpacity" min="0.2" max="1" step="0.05" value="0.65" style="flex:1;margin:0;" oninput="pushEplanOverlay()" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Close & Log Session Modal -->
+    <div id="closeCard" class="card hidden">
+      <h3>Close Session &amp; Save Proof to Google Sheets</h3>
+      <textarea id="resNotes" rows="3" placeholder="Resolution summary (e.g. Reset VFD Param P0402, tightened terminal X2:14)"></textarea>
+      <input id="travelSaved" type="number" value="18000" placeholder="Estimated Travel Cost Saved (INR)" />
+      <div class="row">
+        <button class="ok" onclick="submitCloseSession()">Save Annotated Snapshot &amp; Close</button>
+        <button class="sec" onclick="document.getElementById('closeCard').classList.add('hidden')">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
