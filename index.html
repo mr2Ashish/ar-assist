@@ -954,7 +954,7 @@
   // BLACK-SCREEN FIX PATCH (Reversed Video Call + Auto-TURN + Live Diagnostics)
   // Paste your Metered Open Relay API URL below for 4G/5G cross-network video:
   // =========================================================================
-  const METERED_TURN_API_URL = 'https://YOUR_APP.metered.live/api/v1/turn/credentials?apiKey=b2ecd747e1cec8843af910da7c71a2422913'; // e.g. 'https://yourapp.metered.live/api/v1/turn/credentials?apiKey=XXXX'
+  const METERED_TURN_API_URL = ''; // e.g. 'https://yourapp.metered.live/api/v1/turn/credentials?apiKey=XXXX'
 
   async function getActiveIceConfig() {
     if (METERED_TURN_API_URL) {
@@ -1210,6 +1210,461 @@
       showToast('Engineer connection error: ' + err.message);
     }
   };
+</script>
+<script>
+(() => {
+  // =========================================================================
+  // 3-IN-1 PRO UPGRADE: LIVE QUEUE + 1-BAR HD PHOTO AR + HI/MR/EN CAPTIONS
+  // =========================================================================
+
+  // 1. INJECT UPGRADE STYLES
+  const style = document.createElement('style');
+  style.textContent = `
+    .queue-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid #334155; }
+    .queue-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a; border: 1px solid #334155; border-left: 4px solid #ef4444; border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+    .queue-meta { font-size: 12px; color: #94a3b8; line-height: 1.45; }
+    .queue-meta strong { color: #f8fafc; font-size: 14px; }
+    .queue-tag { display: inline-block; background: #1e293b; color: #38bdf8; border: 1px solid #0284c7; border-radius: 5px; padding: 1px 6px; font-size: 11px; margin-right: 4px; }
+
+    #arCaptionBox {
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      width: 92%; max-width: 720px; z-index: 8; pointer-events: none;
+      background: rgba(2, 6, 23, 0.88); border: 2px solid #facc15; color: #fef08a;
+      padding: 10px 14px; border-radius: 10px; text-align: center;
+      font-size: 18px; font-weight: 800; line-height: 1.35;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.95); box-shadow: 0 4px 18px rgba(0,0,0,0.6);
+      display: none;
+    }
+    #arCaptionBox small { display: block; font-size: 11px; color: #38bdf8; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 2px; }
+    .cap-live-btn { background: #ef4444 !important; color: #fff !important; animation: pulseCap 1.2s infinite; }
+    @keyframes pulseCap { 0%,100% { opacity: 1; } 50% { opacity: 0.7; } }
+  `;
+  document.head.appendChild(style);
+
+  // 2. INJECT UI ELEMENTS INTO EXISTING DOM
+  // A) Live Breakdown Queue inside #engForm
+  const engForm = document.getElementById('engForm');
+  const queueWrap = document.createElement('div');
+  queueWrap.className = 'queue-box';
+  queueWrap.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+      <label style="margin:0;color:#38bdf8;">Live Breakdown Queue (Auto-Sync)</label>
+      <button type="button" class="sec" style="padding:5px 10px;font-size:12px;" id="btnRefreshQueue">Refresh</button>
+    </div>
+    <div id="liveQueueList" style="font-size:13px;color:#94a3b8;">Click Refresh or switch to Engineer tab to check live breakdowns...</div>
+  `;
+  engForm.appendChild(queueWrap);
+
+  // B) Floating Loud-Factory Caption Overlay inside #stageWrap
+  const captionBox = document.createElement('div');
+  captionBox.id = 'arCaptionBox';
+  stageWrap.appendChild(captionBox);
+
+  // C) Electrician 1-Bar Low-Signal Bar below #stageWrap
+  const techBar = document.createElement('div');
+  techBar.id = 'techLowSignalBar';
+  techBar.className = 'card hidden';
+  techBar.style.marginTop = '12px';
+  techBar.innerHTML = `
+    <div class="row" style="justify-content:space-between;">
+      <span style="font-size:13px;color:#cbd5e1;font-weight:600;">Low 4G Signal Mode:</span>
+      <div class="row">
+        <button type="button" class="ok" id="btnTechSnapHD">Snap &amp; Send HD Photo</button>
+        <button type="button" class="sec" id="btnTechLiveBack">Back to Live Video</button>
+      </div>
+    </div>
+  `;
+  document.getElementById('stageSection').insertBefore(techBar, document.getElementById('engToolbar'));
+
+  // D) Engineer Toolbar Additions (Request HD Photo + Hindi/Marathi/English Captions)
+  const engToolbar = document.getElementById('engToolbar');
+  const firstToolRow = engToolbar.querySelector('.row');
+  if (firstToolRow) {
+    const reqHdBtn = document.createElement('button');
+    reqHdBtn.type = 'button';
+    reqHdBtn.className = 'ok';
+    reqHdBtn.id = 'btnReqHdPhoto';
+    reqHdBtn.textContent = '1-Bar HD Photo';
+    reqHdBtn.title = 'Request a crisp HD still photo from the electrician phone over DataChannel';
+    firstToolRow.appendChild(reqHdBtn);
+  }
+
+  const capPanel = document.createElement('div');
+  capPanel.innerHTML = `
+    <div class="divider"></div>
+    <label>Loud-Factory Live Captions (Hindi / Marathi / English)</label>
+    <div class="row">
+      <select id="capLang" style="flex:1;min-width:140px;margin:0;">
+        <option value="en-IN">English (India)</option>
+        <option value="hi-IN">हिन्दी (Hindi)</option>
+        <option value="mr-IN">मराठी (Marathi)</option>
+      </select>
+      <button type="button" class="sec" id="btnToggleMicCap">Start Voice Captions</button>
+      <button type="button" class="sec" id="btnClearCap">Clear</button>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <input id="manualCapInput" placeholder="Or type exact instruction (e.g. Check 24V at X2:14 / MCB बंद करा)" style="flex:3;min-width:190px;margin:0;" />
+      <button type="button" id="btnSendManualCap">Flash on Screen</button>
+    </div>
+  `;
+  engToolbar.appendChild(capPanel);
+
+  // Show Electrician Low-Signal Bar automatically when stage opens in tech mode
+  new MutationObserver(() => {
+    const stageOpen = !document.getElementById('stageSection').classList.contains('hidden');
+    techBar.classList.toggle('hidden', !(stageOpen && role === 'tech'));
+  }).observe(document.getElementById('stageSection'), { attributes: true, attributeFilter: ['class'] });
+
+  // =========================================================================
+  // FEATURE 1: LIVE ENGINEER BREAKDOWN QUEUE
+  // =========================================================================
+  let queueTimer = null;
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  async function loadLiveQueue() {
+    const listEl = document.getElementById('liveQueueList');
+    if (!GAS_URL || GAS_URL.includes('YOUR_DEPLOYED_ID')) return;
+
+    try {
+      const res = await safeFetchJSON(`${GAS_URL}?action=getLiveRooms`);
+      if (!res.ok) {
+        listEl.textContent = 'Queue error: ' + (res.error || 'Redeploy Apps Script with getLiveRooms.');
+        return;
+      }
+      if (!res.rooms || res.rooms.length === 0) {
+        listEl.innerHTML = '<span style="color:#94a3b8;">No active plant breakdowns right now. Checking every 10s...</span>';
+        return;
+      }
+
+      listEl.innerHTML = res.rooms.map(r => `
+        <div class="queue-item">
+          <div class="queue-meta">
+            <strong>${escapeHtml(r.companyName)}</strong> &middot; <span style="color:#38bdf8;">${escapeHtml(r.roomCode)}</span><br/>
+            <span class="queue-tag">${escapeHtml(r.faultCategory)}</span>
+            Panel: ${escapeHtml(r.panelAssetId)} &middot; ${escapeHtml(r.electricianName)} &middot; ${r.minsAgo}m ago
+          </div>
+          <button type="button" class="ok" data-join-room="${escapeHtml(r.roomCode)}">Join</button>
+        </div>
+      `).join('');
+
+      listEl.querySelectorAll('[data-join-room]').forEach(btn => {
+        btn.onclick = () => {
+          document.getElementById('joinRoomCode').value = btn.getAttribute('data-join-room');
+          stopQueuePolling();
+          window.joinAsEngineer();
+        };
+      });
+    } catch (e) {
+      listEl.textContent = 'Could not load queue: ' + e.message;
+    }
+  }
+
+  function startQueuePolling() {
+    loadLiveQueue();
+    if (queueTimer) clearInterval(queueTimer);
+    queueTimer = setInterval(() => {
+      const setupVisible = !document.getElementById('setupCard').classList.contains('hidden');
+      if (role === 'eng' && setupVisible) loadLiveQueue();
+      else stopQueuePolling();
+    }, 10000);
+  }
+
+  function stopQueuePolling() {
+    if (queueTimer) { clearInterval(queueTimer); queueTimer = null; }
+  }
+
+  document.getElementById('btnRefreshQueue').onclick = loadLiveQueue;
+
+  const _origSetRole = window.setRole;
+  window.setRole = function (selected) {
+    _origSetRole(selected);
+    if (selected === 'eng') startQueuePolling();
+    else stopQueuePolling();
+  };
+
+  // =========================================================================
+  // FEATURE 2: 1-BAR LOW-SIGNAL "HD PHOTO AR MODE" (CHUNKED DATACHANNEL)
+  // =========================================================================
+  const incomingPhotos = {};
+
+  function renderHdPhotoOnStage(dataUrl) {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth && img.naturalHeight) {
+        stageWrap.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+      }
+      resizeCanvases();
+      const fctx = freezeCanvas.getContext('2d');
+      fctx.clearRect(0, 0, freezeCanvas.width, freezeCanvas.height);
+      fctx.drawImage(img, 0, 0, freezeCanvas.width, freezeCanvas.height);
+      freezeCanvas.style.display = 'block';
+      isFrozen = true;
+      const btnFreeze = document.getElementById('btnFreeze');
+      if (btnFreeze) btnFreeze.textContent = 'Back to Live Video';
+      document.getElementById('hudLabel').textContent = 'HD PHOTO AR MODE (1-Bar Safe) — Draw Arrows & Pins';
+    };
+    img.src = dataUrl;
+  }
+
+  async function captureAndSendHdPhoto() {
+    if (role !== 'tech') return;
+    if (!dataConn || !dataConn.open) {
+      return showToast('Wait for the Pune Engineer to connect first before sending an HD photo.');
+    }
+
+    setStatus('Capturing HD Photo...', 'warn');
+    let dataUrl = '';
+
+    try {
+      // Try full-resolution autofocus ImageCapture API first (Android Chrome)
+      const track = localStream && localStream.getVideoTracks()[0];
+      if (track && 'ImageCapture' in window) {
+        try {
+          const ic = new ImageCapture(track);
+          const blob = await ic.takePhoto();
+          dataUrl = await blobToCompressedJpeg(blob, 1280, 0.74);
+        } catch (icErr) {
+          console.warn('ImageCapture fallback to video frame:', icErr.message);
+        }
+      }
+
+      // Universal fallback: capture crisp frame directly from live camera element
+      if (!dataUrl) {
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const scale = Math.min(1, 1280 / Math.max(vw, vh));
+        const c = document.createElement('canvas');
+        c.width = Math.round(vw * scale);
+        c.height = Math.round(vh * scale);
+        c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        dataUrl = c.toDataURL('image/jpeg', 0.74);
+      }
+
+      // Lock Electrician's own screen onto the exact same HD photo immediately
+      renderHdPhotoOnStage(dataUrl);
+
+      // Transmit in 16 KB chunks so weak 1-bar connections never drop the DataChannel
+      const CHUNK_SIZE = 16000;
+      const totalChunks = Math.ceil(dataUrl.length / CHUNK_SIZE);
+      const photoId = 'PH-' + Date.now();
+      sendAR({ type: 'hd-photo-start', photoId, totalChunks });
+
+      for (let i = 0; i < totalChunks; i++) {
+        const chunk = dataUrl.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+        sendAR({ type: 'hd-photo-chunk', photoId, index: i, chunk });
+        if (i % 4 === 0) {
+          setStatus(`Sending HD Photo ${Math.round(((i + 1) / totalChunks) * 100)}%`, 'warn');
+          await new Promise(r => setTimeout(r, 15));
+        }
+      }
+      sendAR({ type: 'hd-photo-end', photoId });
+      setStatus('HD Photo Synced', 'ok');
+    } catch (err) {
+      setStatus('Connected', 'err');
+      showToast('HD Photo capture failed: ' + err.message);
+    }
+  }
+
+  function blobToCompressedJpeg(blob, maxDim, quality) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * ratio);
+        c.height = Math.round(img.height * ratio);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = reject;
+      img.src = url;
+    });
+  }
+
+  document.getElementById('btnTechSnapHD').onclick = captureAndSendHdPhoto;
+  document.getElementById('btnTechLiveBack').onclick = () => {
+    applyFreeze(false);
+    sendAR({ type: 'freeze', state: false });
+    document.getElementById('hudLabel').textContent = 'Live Camera Resumed';
+  };
+
+  const reqHdBtnEl = document.getElementById('btnReqHdPhoto');
+  if (reqHdBtnEl) {
+    reqHdBtnEl.onclick = () => {
+      if (!dataConn || !dataConn.open) return showToast('Not connected to site phone yet.');
+      setStatus('Requesting HD Photo...', 'warn');
+      sendAR({ type: 'hd-photo-request' });
+    };
+  }
+
+  // Hook Engineer's incoming PeerJS DataChannel without touching joinAsEngineer()
+  function handleEngineerIncomingData(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === 'hd-photo-start') {
+      incomingPhotos[msg.photoId] = new Array(msg.totalChunks);
+      setStatus('Receiving HD Photo 0%', 'warn');
+    } else if (msg.type === 'hd-photo-chunk' && incomingPhotos[msg.photoId]) {
+      const arr = incomingPhotos[msg.photoId];
+      arr[msg.index] = msg.chunk;
+      const pct = Math.round(((msg.index + 1) / arr.length) * 100);
+      setStatus(`Receiving HD Photo ${pct}%`, 'warn');
+    } else if (msg.type === 'hd-photo-end' && incomingPhotos[msg.photoId]) {
+      const fullDataUrl = incomingPhotos[msg.photoId].join('');
+      delete incomingPhotos[msg.photoId];
+      renderHdPhotoOnStage(fullDataUrl);
+      setStatus('HD Photo Ready — Draw AR', 'ok');
+    } else if (msg.type === 'freeze') {
+      applyFreeze(msg.state);
+      const btnFreeze = document.getElementById('btnFreeze');
+      if (btnFreeze) btnFreeze.textContent = msg.state ? 'Back to Live Video' : 'Freeze Frame';
+    }
+  }
+
+  if (typeof Peer !== 'undefined' && Peer.prototype && Peer.prototype.connect) {
+    const _origPeerConnect = Peer.prototype.connect;
+    Peer.prototype.connect = function (...args) {
+      const conn = _origPeerConnect.apply(this, args);
+      conn.on('data', handleEngineerIncomingData);
+      return conn;
+    };
+  }
+
+  // =========================================================================
+  // FEATURE 3: LIVE HINDI / MARATHI / ENGLISH CAPTIONS (NOISY FACTORY MODE)
+  // =========================================================================
+  let captionHideTimer = null;
+  let recognition = null;
+  let captionsActive = false;
+
+  function displayCaption(text, langLabel) {
+    if (!text) {
+      captionBox.style.display = 'none';
+      return;
+    }
+    captionBox.innerHTML = `<small>PUNE ENGINEER (${escapeHtml(langLabel || 'LIVE')})</small>${escapeHtml(text)}`;
+    captionBox.style.display = 'block';
+    if (captionHideTimer) clearTimeout(captionHideTimer);
+    captionHideTimer = setTimeout(() => { captionBox.style.display = 'none'; }, 9000);
+  }
+
+  function broadcastCaption(text) {
+    const sel = document.getElementById('capLang');
+    const langLabel = sel ? sel.options[sel.selectedIndex].text.split(' ')[0] : 'LIVE';
+    displayCaption(text, langLabel);
+    sendAR({ type: 'caption', text, langLabel });
+  }
+
+  function startVoiceCaptions() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      return showToast('Live voice captions require Chrome or Edge. Use the "Flash on Screen" text box below instead.');
+    }
+
+    recognition = new SpeechRec();
+    recognition.lang = document.getElementById('capLang').value;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+
+    recognition.onresult = event => {
+      let transcript = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      transcript = transcript.trim();
+      if (transcript) broadcastCaption(transcript);
+    };
+
+    recognition.onerror = event => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        captionsActive = false;
+        updateCapButton();
+        showToast('Microphone permission denied for captions.');
+      }
+    };
+
+    // Auto-restart on silence timeout so captions stay live throughout troubleshooting
+    recognition.onend = () => {
+      if (captionsActive) {
+        try { recognition.start(); } catch (e) {}
+      }
+    };
+
+    try {
+      captionsActive = true;
+      recognition.start();
+      updateCapButton();
+    } catch (e) {
+      captionsActive = false;
+      updateCapButton();
+    }
+  }
+
+  function stopVoiceCaptions() {
+    captionsActive = false;
+    if (recognition) {
+      try { recognition.stop(); } catch (e) {}
+      recognition = null;
+    }
+    updateCapButton();
+  }
+
+  function updateCapButton() {
+    const btn = document.getElementById('btnToggleMicCap');
+    if (!btn) return;
+    btn.textContent = captionsActive ? 'Stop Voice Captions (LIVE)' : 'Start Voice Captions';
+    btn.className = captionsActive ? 'cap-live-btn' : 'sec';
+  }
+
+  document.getElementById('btnToggleMicCap').onclick = () => {
+    if (captionsActive) stopVoiceCaptions();
+    else startVoiceCaptions();
+  };
+
+  document.getElementById('capLang').onchange = () => {
+    if (captionsActive) {
+      stopVoiceCaptions();
+      startVoiceCaptions();
+    }
+  };
+
+  document.getElementById('btnClearCap').onclick = () => broadcastCaption('');
+
+  document.getElementById('btnSendManualCap').onclick = () => {
+    const inp = document.getElementById('manualCapInput');
+    const txt = inp.value.trim();
+    if (!txt) return;
+    broadcastCaption(txt);
+    inp.value = '';
+  };
+
+  document.getElementById('manualCapInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('btnSendManualCap').click();
+    }
+  });
+
+  // Hook Electrician's incoming AR handler for HD Photo requests & Live Captions
+  const _origHandleIncomingAR = window.handleIncomingAR;
+  window.handleIncomingAR = function (cmd) {
+    if (cmd && cmd.type === 'hd-photo-request') {
+      captureAndSendHdPhoto();
+      return;
+    }
+    if (cmd && cmd.type === 'caption') {
+      displayCaption(cmd.text, cmd.langLabel);
+      return;
+    }
+    if (typeof _origHandleIncomingAR === 'function') {
+      _origHandleIncomingAR(cmd);
+    }
+  };
+})();
 </script>
 </body>
 </html>
