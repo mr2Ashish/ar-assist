@@ -2306,5 +2306,523 @@
   };
 })();
 </script>
+<script>
+(() => {
+  // =========================================================================
+  // PRODUCTION HARDENING PATCH (CLOSES GAPS 1, 2, 3 & 4)
+  // 1) Engineer PIN Lock  2) Screen Wake Lock  3) Ghost Room Dismiss
+  // 4) Live TURN Health Checker + 415V LOTO Audit Stamp on Client PDF
+  // =========================================================================
+
+  // 1. INJECT STYLES
+  const css = document.createElement('style');
+  css.textContent = `
+    .eng-lock-box { background: #0f172a; border: 1px solid #334155; border-left: 4px solid #0ea5e9; border-radius: 10px; padding: 14px; }
+    .eng-session-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; }
+    .turn-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; background: #451a03; border: 1px solid #f59e0b; color: #fde68a; }
+    .turn-bar.ok { background: #052e16; border-color: #22c55e; color: #bbf7d0; }
+    .awake-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 12px; background: #052e16; color: #86efac; border: 1px solid #22c55e; margin-left: 8px; }
+    .queue-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  `;
+  document.head.appendChild(css);
+
+  // =========================================================================
+  // GAP 2: ANDROID SCREEN WAKE LOCK (WITH WHATSAPP TAB-SWITCH AUTO-RECOVERY)
+  // =========================================================================
+  let wakeLockSentinel = null;
+
+  // Add Awake Lock indicator pill inside Room Banner
+  const roomTitleWrap = document.querySelector('#roomBanner .row > div:first-child');
+  const awakePill = document.createElement('span');
+  awakePill.id = 'awakeStatusPill';
+  awakePill.className = 'awake-pill hidden';
+  awakePill.textContent = 'Screen Awake: ON';
+  if (roomTitleWrap) roomTitleWrap.appendChild(awakePill);
+
+  async function acquireWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      if (wakeLockSentinel && !wakeLockSentinel.released) return;
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      awakePill.classList.remove('hidden');
+      wakeLockSentinel.addEventListener('release', () => {
+        awakePill.classList.add('hidden');
+      });
+    } catch (e) {
+      console.warn('Wake Lock request skipped:', e.message);
+    }
+  }
+
+  async function releaseWakeLock() {
+    if (wakeLockSentinel) {
+      try { await wakeLockSentinel.release(); } catch (e) {}
+      wakeLockSentinel = null;
+      awakePill.classList.add('hidden');
+    }
+  }
+
+  // Automatically acquire when AR Stage opens & release when closed
+  const stageEl = document.getElementById('stageSection');
+  new MutationObserver(() => {
+    const isOpen = !stageEl.classList.contains('hidden');
+    if (isOpen) acquireWakeLock();
+    else releaseWakeLock();
+  }).observe(stageEl, { attributes: true, attributeFilter: ['class'] });
+
+  // Re-acquire Wake Lock whenever user returns from WhatsApp / background
+  document.addEventListener('visibilitychange', () => {
+    const isOpen = !stageEl.classList.contains('hidden');
+    if (document.visibilityState === 'visible' && isOpen) {
+      acquireWakeLock();
+    }
+  });
+
+  // =========================================================================
+  // GAP 4A: TURN RELAY HEALTH CHECK + LIVE TESTER
+  // =========================================================================
+  function getConfiguredTurnUrl() {
+    const hardcoded = (typeof METERED_TURN_API_URL !== 'undefined' && METERED_TURN_API_URL) ? METERED_TURN_API_URL.trim() : '';
+    const saved = (localStorage.getItem('aryavarta_turn_url') || '').trim();
+    return hardcoded || saved;
+  }
+
+  function hasStaticTurnServer() {
+    return Array.isArray(ICE_CONFIG.iceServers) && ICE_CONFIG.iceServers.some(s => {
+      const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+      return urls.some(u => String(u || '').toLowerCase().startsWith('turn:'));
+    });
+  }
+
+  // Upgrade getActiveIceConfig to support both hardcoded METERED_TURN_API_URL & localStorage override
+  window.getActiveIceConfig = async function () {
+    const url = getConfiguredTurnUrl();
+    if (url) {
+      try {
+        const res = await fetch(url);
+        const servers = await res.json();
+        if (Array.isArray(servers) && servers.length > 0) {
+          return { iceServers: servers };
+        }
+      } catch (e) {
+        showToast('TURN API fetch failed — falling back to STUN.', true);
+      }
+    }
+    return ICE_CONFIG;
+  };
+
+  async function checkTurnHealth(badgeEl) {
+    if (!badgeEl) return;
+    const url = getConfiguredTurnUrl();
+    if (!url && hasStaticTurnServer()) {
+      badgeEl.className = 'turn-bar ok';
+      badgeEl.querySelector('.turn-msg').textContent = 'TURN Relay: Static Server Active (4G/Wi-Fi Ready)';
+      return;
+    }
+    if (!url) {
+      badgeEl.className = 'turn-bar';
+      badgeEl.querySelector('.turn-msg').textContent = 'TURN Relay Not Set — 4G/Wi-Fi calls may stall. Click "Set TURN URL".';
+      return;
+    }
+    try {
+      const res = await fetch(url);
+      const servers = await res.json();
+      const hasTurn = Array.isArray(servers) && servers.some(s => String(s.urls || '').toLowerCase().includes('turn:'));
+      if (hasTurn) {
+        badgeEl.className = 'turn-bar ok';
+        badgeEl.querySelector('.turn-msg').textContent = `TURN Relay: Verified & Active (${servers.length} ICE servers, 4G Ready)`;
+      } else {
+        badgeEl.className = 'turn-bar';
+        badgeEl.querySelector('.turn-msg').textContent = 'TURN URL returned no relay servers. Verify your Metered API key.';
+      }
+    } catch (e) {
+      badgeEl.className = 'turn-bar';
+      badgeEl.querySelector('.turn-msg').textContent = 'TURN URL unreachable: ' + e.message;
+    }
+  }
+
+  // =========================================================================
+  // GAPS 1 & 3: ENGINEER PIN GATE + SECURED QUEUE WITH GHOST-ROOM DISMISS
+  // =========================================================================
+  const engForm = document.getElementById('engForm');
+
+  // Remove old unsecured queue injected by earlier patch so it cannot conflict
+  const oldQueue = engForm.querySelector('.queue-box');
+  if (oldQueue) oldQueue.remove();
+
+  // Wrap existing engineer controls inside an unlocked workspace container
+  const engUnlockedWrap = document.createElement('div');
+  engUnlockedWrap.id = 'engUnlockedWrap';
+  engUnlockedWrap.className = 'hidden';
+  while (engForm.firstChild) {
+    engUnlockedWrap.appendChild(engForm.firstChild);
+  }
+
+  // Create Engineer PIN Lock Screen
+  const engLockBox = document.createElement('div');
+  engLockBox.id = 'engLockBox';
+  engLockBox.className = 'eng-lock-box';
+  engLockBox.innerHTML = `
+    <label style="color:#38bdf8;font-size:14px;margin-bottom:8px;">Pune Engineer Authentication (Protected Access)</label>
+    <p style="font-size:12px;color:#94a3b8;margin:0 0 10px;">
+      Verify your Aryavarta Engineer ID &amp; PIN to view active plant breakdowns and control AR tools.
+    </p>
+    <div class="row">
+      <input id="engLoginId" placeholder="Engineer ID (e.g. ENG-01)" style="flex:1;min-width:130px;" />
+      <input id="engLoginPin" type="password" placeholder="Engineer PIN" style="flex:1;min-width:120px;" />
+    </div>
+    <button type="button" id="btnUnlockEng" class="ok" style="width:100%;padding:12px;">Unlock Pune Engineer Console</button>
+  `;
+
+  // Top bar inside unlocked workspace (Verified Engineer badge + Lock button)
+  const engSessionBar = document.createElement('div');
+  engSessionBar.className = 'eng-session-bar';
+  engSessionBar.innerHTML = `
+    <div>Verified: <strong id="engAuthBadge" style="color:#22c55e;"></strong></div>
+    <button type="button" id="btnLockEng" class="sec" style="padding:4px 10px;font-size:11px;">Lock Console</button>
+  `;
+  engUnlockedWrap.prepend(engSessionBar);
+
+  // TURN Relay Health Banner inside unlocked workspace
+  const turnBar = document.createElement('div');
+  turnBar.className = 'turn-bar';
+  turnBar.innerHTML = `
+    <span class="turn-msg">Checking 4G TURN Relay...</span>
+    <button type="button" id="btnSetTurnUrl" class="sec" style="padding:4px 9px;font-size:11px;">Set TURN URL</button>
+  `;
+  engUnlockedWrap.insertBefore(turnBar, engSessionBar.nextSibling);
+
+  // Secured Live Breakdown Queue with Ghost-Room Dismiss button
+  const secureQueueBox = document.createElement('div');
+  secureQueueBox.className = 'queue-box';
+  secureQueueBox.innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+      <label style="margin:0;color:#38bdf8;">Secured Breakdown Queue (Auto-Sync)</label>
+      <button type="button" class="sec" style="padding:5px 10px;font-size:12px;" id="btnSecureQueueRefresh">Refresh</button>
+    </div>
+    <div id="secureQueueList" style="font-size:13px;color:#94a3b8;">Checking active plant breakdowns...</div>
+  `;
+  engUnlockedWrap.appendChild(secureQueueBox);
+
+  engForm.appendChild(engLockBox);
+  engForm.appendChild(engUnlockedWrap);
+
+  // Engineer Auth State (persisted for current browser tab via sessionStorage)
+  let engAuth = null;
+  let secureQueueTimer = null;
+
+  try {
+    const cached = sessionStorage.getItem('aryavarta_eng_auth');
+    if (cached) engAuth = JSON.parse(cached);
+  } catch (e) {}
+
+  function escapeSafe(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+  }
+
+  function applyEngineerAuthUI() {
+    const unlocked = !!(engAuth && engAuth.engId && engAuth.engPin);
+    engLockBox.classList.toggle('hidden', unlocked);
+    engUnlockedWrap.classList.toggle('hidden', !unlocked);
+
+    if (unlocked) {
+      document.getElementById('engAuthBadge').textContent = `${engAuth.engineerName} (${engAuth.engId})`;
+      const engNameInput = document.getElementById('engName');
+      if (engNameInput) {
+        engNameInput.value = engAuth.engineerName;
+        engNameInput.readOnly = true;
+      }
+      checkTurnHealth(turnBar);
+      startSecureQueuePolling();
+    } else {
+      stopSecureQueuePolling();
+    }
+  }
+
+  document.getElementById('btnSetTurnUrl').onclick = () => {
+    const current = getConfiguredTurnUrl();
+    const entered = prompt(
+      'Paste your free Metered Open Relay API URL (https://...metered.live/api/v1/turn/credentials?apiKey=...)\nLeave blank to clear:',
+      current
+    );
+    if (entered === null) return;
+    if (entered.trim()) localStorage.setItem('aryavarta_turn_url', entered.trim());
+    else localStorage.removeItem('aryavarta_turn_url');
+    checkTurnHealth(turnBar);
+  };
+
+  document.getElementById('btnUnlockEng').onclick = async () => {
+    hideToast();
+    if (!checkConfigReady()) return;
+    const engId = document.getElementById('engLoginId').value.trim().toUpperCase();
+    const engPin = document.getElementById('engLoginPin').value.trim();
+    if (!engId || !engPin) return showToast('Enter both Engineer ID and PIN.');
+
+    const btn = document.getElementById('btnUnlockEng');
+    btn.disabled = true;
+    btn.textContent = 'Verifying Engineer...';
+    try {
+      const res = await safeFetchJSON(
+        `${GAS_URL}?action=verifyEngineer&engId=${encodeURIComponent(engId)}&engPin=${encodeURIComponent(engPin)}`
+      );
+      if (!res.ok) {
+        showToast(res.error || 'Invalid Engineer ID or PIN.');
+      } else {
+        engAuth = { engId, engPin, engineerName: res.engineerName, role: res.role };
+        sessionStorage.setItem('aryavarta_eng_auth', JSON.stringify(engAuth));
+        document.getElementById('engLoginPin').value = '';
+        applyEngineerAuthUI();
+      }
+    } catch (err) {
+      showToast('Auth failed: ' + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Unlock Pune Engineer Console';
+    }
+  };
+
+  document.getElementById('btnLockEng').onclick = () => {
+    engAuth = null;
+    sessionStorage.removeItem('aryavarta_eng_auth');
+    const engNameInput = document.getElementById('engName');
+    if (engNameInput) { engNameInput.readOnly = false; engNameInput.value = ''; }
+    applyEngineerAuthUI();
+  };
+
+  async function loadSecureQueue() {
+    if (!engAuth) return;
+    const listEl = document.getElementById('secureQueueList');
+    try {
+      const res = await safeFetchJSON(
+        `${GAS_URL}?action=getLiveRooms&engId=${encodeURIComponent(engAuth.engId)}&engPin=${encodeURIComponent(engAuth.engPin)}`
+      );
+      if (!res.ok) {
+        listEl.textContent = 'Queue error: ' + (res.error || 'Verify Apps Script deployment.');
+        return;
+      }
+      if (!res.rooms || res.rooms.length === 0) {
+        listEl.innerHTML = '<span style="color:#94a3b8;">No active plant breakdowns right now. Auto-checking every 10s...</span>';
+        return;
+      }
+
+      listEl.innerHTML = res.rooms.map(r => `
+        <div class="queue-item">
+          <div class="queue-meta">
+            <strong>${escapeSafe(r.companyName)}</strong> &middot; <span style="color:#38bdf8;">${escapeSafe(r.roomCode)}</span><br/>
+            <span class="queue-tag">${escapeSafe(r.faultCategory)}</span>
+            Panel: ${escapeSafe(r.panelAssetId)} &middot; ${escapeSafe(r.electricianName)} &middot; ${r.minsAgo}m ago
+          </div>
+          <div class="queue-actions">
+            <button type="button" class="ok" data-join="${escapeSafe(r.roomCode)}">Join</button>
+            <button type="button" class="danger" style="padding:8px 10px;font-size:12px;" data-dismiss-id="${escapeSafe(r.sessionId)}" data-dismiss-room="${escapeSafe(r.roomCode)}">Dismiss</button>
+          </div>
+        </div>
+      `).join('');
+
+      listEl.querySelectorAll('[data-join]').forEach(btn => {
+        btn.onclick = () => {
+          document.getElementById('joinRoomCode').value = btn.getAttribute('data-join');
+          stopSecureQueuePolling();
+          window.joinAsEngineer();
+        };
+      });
+
+      listEl.querySelectorAll('[data-dismiss-id]').forEach(btn => {
+        btn.onclick = async () => {
+          const sid = btn.getAttribute('data-dismiss-id');
+          const rcode = btn.getAttribute('data-dismiss-room');
+          if (!confirm(`Dismiss ghost room ${rcode} and mark it ABANDONED in Google Sheets?`)) return;
+          btn.disabled = true;
+          btn.textContent = '...';
+          try {
+            const dRes = await safeFetchJSON(GAS_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'dismissSession',
+                sessionId: sid,
+                roomCode: rcode,
+                engId: engAuth.engId,
+                engPin: engAuth.engPin
+              })
+            });
+            if (dRes.ok) {
+              showToast(`Ghost room ${rcode} cleared and logged as ABANDONED.`, true);
+              loadSecureQueue();
+            } else {
+              showToast('Could not dismiss: ' + (dRes.error || 'Unknown error'));
+              btn.disabled = false;
+              btn.textContent = 'Dismiss';
+            }
+          } catch (e) {
+            showToast('Dismiss error: ' + e.message);
+            btn.disabled = false;
+            btn.textContent = 'Dismiss';
+          }
+        };
+      });
+    } catch (e) {
+      listEl.textContent = 'Could not load queue: ' + e.message;
+    }
+  }
+
+  function startSecureQueuePolling() {
+    loadSecureQueue();
+    if (secureQueueTimer) clearInterval(secureQueueTimer);
+    secureQueueTimer = setInterval(() => {
+      const setupOpen = !document.getElementById('setupCard').classList.contains('hidden');
+      if (role === 'eng' && engAuth && setupOpen) loadSecureQueue();
+      else stopSecureQueuePolling();
+    }, 10000);
+  }
+
+  function stopSecureQueuePolling() {
+    if (secureQueueTimer) { clearInterval(secureQueueTimer); secureQueueTimer = null; }
+  }
+
+  document.getElementById('btnSecureQueueRefresh').onclick = loadSecureQueue;
+
+  // Cleanly replace setRole so old unauthenticated poller never runs
+  window.setRole = function (selected) {
+    hideToast();
+    role = selected;
+    document.getElementById('techForm').classList.toggle('hidden', selected !== 'tech');
+    document.getElementById('engForm').classList.toggle('hidden', selected !== 'eng');
+    document.getElementById('btnModeTech').className = selected === 'tech' ? '' : 'sec';
+    document.getElementById('btnModeEng').className = selected === 'eng' ? '' : 'sec';
+    if (selected === 'eng') applyEngineerAuthUI();
+    else stopSecureQueuePolling();
+  };
+
+  // Block direct joinAsEngineer calls unless Engineer PIN is unlocked
+  const _prevJoinAsEngineer = window.joinAsEngineer;
+  window.joinAsEngineer = async function () {
+    if (!engAuth) {
+      showToast('Please unlock the Pune Engineer Console with your Engineer ID & PIN first.');
+      return;
+    }
+    acquireWakeLock();
+    return _prevJoinAsEngineer();
+  };
+
+  const _prevStartTech = window.startElectricianSession;
+  window.startElectricianSession = async function () {
+    acquireWakeLock();
+    return _prevStartTech();
+  };
+
+  // =========================================================================
+  // GAP 4B: UPGRADED BRANDED PDF CERTIFICATE WITH 415V LOTO SAFETY AUDIT
+  // =========================================================================
+  window.generateBrandedPDF = function (notes, durationMins, travelSaved, snapshotBase64) {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      return showToast('PDF generator library did not load. Check internet connection.');
+    }
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const sid = sessionMeta.sessionId || ('AR-' + currentRoom);
+    const dateStr = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+    const lotoText = sessionMeta.lotoSafetyLog || 'Not Recorded';
+    const lotoVerified = lotoText.toUpperCase().includes('VERIFIED');
+
+    // Dark Navy Branded Header
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 34, 'F');
+    doc.setFillColor(14, 165, 233);
+    doc.rect(0, 34, 210, 2, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.text('ARYAVARTA AUTOMATION', 14, 15);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(186, 230, 253);
+    doc.text('AR-Assist Remote Troubleshooting & 415V Safety Compliance Certificate', 14, 22);
+    doc.text('Chikhali, Pune  |  www.aryavartaautomation.in', 14, 28);
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.text(`Session ID: ${sid}`, 196, 16, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(`Date (IST): ${dateStr}`, 196, 23, { align: 'right' });
+
+    // Metadata Box (Expanded to 56mm to include 415V LOTO Safety Gate & Plant Location)
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(14, 41, 182, 56, 2, 2, 'FD');
+
+    const rows = [
+      ['Client Company:', `${sessionMeta.companyName || 'AMC Client'} (${sessionMeta.clientId || '-'})`, 'Panel / Asset ID:', sessionMeta.panelAssetId || '-'],
+      ['Plant Location:', sessionMeta.plantLocation || 'Client Site', 'Fault Category:', sessionMeta.faultCategory || '-'],
+      ['Site Electrician:', sessionMeta.electricianName || '-', 'Supporting Engineer:', sessionMeta.engineerName || 'Pune Support'],
+      ['Support Duration:', `${durationMins} Minutes`, 'Est. Travel Saved:', `INR ${Number(travelSaved).toLocaleString('en-IN')}`]
+    ];
+
+    doc.setTextColor(15, 23, 42);
+    let y = 49;
+    rows.forEach(r => {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+      doc.text(r[0], 18, y);
+      doc.text(r[2], 110, y);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(r[1]).slice(0, 32), 48, y);
+      doc.text(String(r[3]).slice(0, 28), 146, y);
+      y += 9.5;
+    });
+
+    // Dedicated Highlighted 415V LOTO Safety Compliance Row
+    doc.setFillColor(lotoVerified ? 220 : 241, lotoVerified ? 252 : 245, lotoVerified ? 231 : 249);
+    doc.roundedRect(16, 86, 178, 8.5, 1.5, 1.5, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(lotoVerified ? 21 : 100, lotoVerified ? 128 : 116, lotoVerified ? 61 : 139);
+    doc.text(`415V LOTO Safety Gate Audit:  ${lotoText}`, 20, 91.5);
+
+    // Resolution Notes
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(14, 116, 144);
+    doc.text('Engineering Resolution Notes', 14, 106);
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, 108, 196, 108);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(30, 41, 59);
+    const wrappedNotes = doc.splitTextToSize(notes, 180);
+    doc.text(wrappedNotes, 14, 115);
+
+    // Annotated Live Site Proof Snapshot
+    const imgTop = Math.max(134, 118 + wrappedNotes.length * 5.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(14, 116, 144);
+    doc.text('Annotated Live Site Proof Snapshot', 14, imgTop);
+    doc.line(14, imgTop + 2, 196, imgTop + 2);
+
+    if (snapshotBase64 && snapshotBase64.startsWith('data:image/png')) {
+      const aspect = (arCanvas.width && arCanvas.height) ? (arCanvas.width / arCanvas.height) : (16 / 9);
+      let imgW = 180;
+      let imgH = imgW / aspect;
+      if (imgH > 108) { imgH = 108; imgW = imgH * aspect; }
+      const imgX = 14 + (182 - imgW) / 2;
+      doc.setDrawColor(148, 163, 184);
+      doc.rect(imgX - 1, imgTop + 6, imgW + 2, imgH + 2);
+      doc.addImage(snapshotBase64, 'PNG', imgX, imgTop + 7, imgW, imgH);
+    }
+
+    // Footer
+    doc.setDrawColor(203, 213, 225);
+    doc.line(14, 278, 196, 278);
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Digitally verified by Aryavarta AR-Assist  •  Zero-Travel Industrial Remote Support System', 105, 284, { align: 'center' });
+
+    doc.save(`Aryavarta_AR_Report_${sid}.pdf`);
+  };
+})();
+</script>
 </body>
 </html>
