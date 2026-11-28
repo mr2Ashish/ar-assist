@@ -53,6 +53,9 @@
     .slider-group { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; font-size: 12px; color: #cbd5e1; }
     .slider-group input[type="range"] { margin: 0; padding: 0; flex: 1; }
   </style>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <meta name="theme-color" content="#0f172a" />
 </head>
 <body>
   <header>
@@ -1662,6 +1665,643 @@
     }
     if (typeof _origHandleIncomingAR === 'function') {
       _origHandleIncomingAR(cmd);
+    }
+  };
+})();
+</script>
+<script>
+(() => {
+  // =========================================================================
+  // 4-IN-1 FINAL PATCH:
+  // 1) Anti-Hang Connection Fix  2) Live Laser Pointer & Electrical Stamps
+  // 3) 415V LOTO Safety Gate     4) PWA Install + Optical Zoom & Cam Switch
+  // =========================================================================
+
+  // 1. REGISTER SERVICE WORKER & PWA INSTALL BUTTON
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const headerEl = document.querySelector('header');
+  const installBtn = document.createElement('button');
+  installBtn.type = 'button';
+  installBtn.id = 'btnInstallPwa';
+  installBtn.textContent = 'Install App';
+  installBtn.className = 'ok hidden';
+  installBtn.style.cssText = 'padding:5px 10px;font-size:11px;margin-left:8px;';
+  if (headerEl) headerEl.insertBefore(installBtn, headerEl.lastElementChild);
+
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installBtn.classList.remove('hidden');
+  });
+  installBtn.onclick = async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    installBtn.classList.add('hidden');
+  };
+
+  // 2. INJECT STYLES FOR LASER, LOTO MODAL & CAMERA CONTROLS
+  const st = document.createElement('style');
+  st.textContent = `
+    #arLaserDot {
+      position: absolute; z-index: 9; width: 22px; height: 22px; margin: -11px 0 0 -11px;
+      border-radius: 50%; background: radial-gradient(circle, #fff 15%, #ef4444 45%, rgba(239,68,68,0) 75%);
+      box-shadow: 0 0 18px 6px rgba(239, 68, 68, 0.9); pointer-events: none; display: none;
+    }
+    #arLaserDot::after {
+      content: ''; position: absolute; inset: -8px; border: 2px solid #ef4444;
+      border-radius: 50%; animation: laserPulse 0.8s ease-out infinite;
+    }
+    @keyframes laserPulse { 0% { transform: scale(0.7); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+
+    #lotoBackdrop {
+      position: fixed; inset: 0; z-index: 9999; background: rgba(2, 6, 23, 0.88);
+      display: flex; align-items: center; justify-content: center; padding: 14px;
+    }
+    .loto-modal {
+      width: 100%; max-width: 480px; background: #1e293b; border: 2px solid #f59e0b;
+      border-radius: 14px; padding: 18px; color: #f8fafc; box-shadow: 0 12px 40px rgba(0,0,0,0.7);
+    }
+    .loto-modal h3 { margin: 0 0 8px; color: #fbbf24; font-size: 17px; }
+    .loto-check {
+      display: flex; align-items: flex-start; gap: 10px; background: #0f172a;
+      border: 1px solid #334155; border-radius: 8px; padding: 10px; margin: 8px 0;
+      font-size: 13px; line-height: 1.4; cursor: pointer; font-weight: 500; color: #e2e8f0;
+    }
+    .loto-check input { width: 20px; height: 20px; margin: 0; flex-shrink: 0; accent-color: #22c55e; }
+  `;
+  document.head.appendChild(st);
+
+  // 3. INJECT LASER DOT, STAMP CONTROLS, ZOOM/SWITCH CONTROLS & LOTO MODAL
+  const laserDot = document.createElement('div');
+  laserDot.id = 'arLaserDot';
+  stageWrap.appendChild(laserDot);
+
+  // Add Laser + Stamp Badge toolbar controls to Engineer Toolbar
+  const engToolbar = document.getElementById('engToolbar');
+  const firstRow = engToolbar.querySelector('.row');
+  if (firstRow) {
+    const btnLaser = document.createElement('button');
+    btnLaser.type = 'button';
+    btnLaser.id = 'tool_laser';
+    btnLaser.className = 'sec';
+    btnLaser.textContent = 'Laser Pointer';
+    btnLaser.onclick = () => window.setTool('laser');
+    firstRow.insertBefore(btnLaser, firstRow.firstChild);
+
+    const btnStamp = document.createElement('button');
+    btnStamp.type = 'button';
+    btnStamp.id = 'tool_stamp';
+    btnStamp.className = 'sec';
+    btnStamp.textContent = 'Stamp Badge';
+    btnStamp.onclick = () => window.setTool('stamp');
+    firstRow.insertBefore(btnStamp, firstRow.children[2]);
+  }
+
+  const stampRow = document.createElement('div');
+  stampRow.className = 'row';
+  stampRow.style.marginTop = '8px';
+  stampRow.innerHTML = `
+    <select id="stampType" style="flex:2;min-width:170px;margin:0;" onchange="window.setTool('stamp')">
+      <option value="CHECK 24V DC|#0ea5e9">Badge: CHECK 24V DC (Blue)</option>
+      <option value="ISOLATE MCB|#ef4444">Badge: ISOLATE MCB (Red)</option>
+      <option value="DO NOT TOUCH|#dc2626">Badge: DO NOT TOUCH — 415V (Red)</option>
+      <option value="VERIFY EARTH|#22c55e">Badge: VERIFY EARTH (Green)</option>
+      <option value="CHECK FUSE|#f59e0b">Badge: CHECK FUSE / RELAY (Amber)</option>
+      <option value="TIGHTEN LUG|#a855f7">Badge: TIGHTEN TERMINAL (Purple)</option>
+    </select>
+    <div class="slider-group">
+      <span>Remote Zoom:</span>
+      <input type="range" id="engCamZoom" min="1" max="4" step="0.2" value="1" />
+      <span id="engCamZoomVal">1.0x</span>
+    </div>
+  `;
+  engToolbar.insertBefore(stampRow, engToolbar.children[1]);
+
+  // Add Camera Zoom + Front/Rear Switch to Site Electrician's control bar
+  const techBar = document.getElementById('techLowSignalBar');
+  if (techBar) {
+    const camRow = document.createElement('div');
+    camRow.className = 'row';
+    camRow.style.marginTop = '10px';
+    camRow.innerHTML = `
+      <button type="button" class="sec" id="btnSwitchCam">Switch Camera (Rear/Front)</button>
+      <div class="slider-group">
+        <span>Camera Zoom:</span>
+        <input type="range" id="techCamZoom" min="1" max="4" step="0.2" value="1" />
+        <span id="techCamZoomVal">1.0x</span>
+      </div>
+    `;
+    techBar.appendChild(camRow);
+  }
+
+  // Add Retry Video button to Room Banner
+  const retryBtn = document.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.id = 'btnRetryVideo';
+  retryBtn.className = 'sec hidden';
+  retryBtn.textContent = 'Retry Video';
+  document.querySelector('#roomBanner .row:last-child').prepend(retryBtn);
+
+  // Inject 415V LOTO Safety Gate Modal
+  const lotoModal = document.createElement('div');
+  lotoModal.id = 'lotoBackdrop';
+  lotoModal.className = 'hidden';
+  lotoModal.innerHTML = `
+    <div class="loto-modal">
+      <h3>415V Electrical Safety &amp; LOTO Gate</h3>
+      <p style="font-size:12px;color:#cbd5e1;margin:0 0 10px;">
+        Mandatory plant safety confirmation before opening any MCC, PCC, VFD, or PLC panel. Logged with timestamp in Aryavarta support records.
+      </p>
+      <label class="loto-check"><input type="checkbox" class="loto-cb" /> Wearing insulated safety shoes &amp; PPE; floor around panel is completely dry.</label>
+      <label class="loto-check"><input type="checkbox" class="loto-cb" /> Using insulated tools &amp; calibrated multimeter; no loose metal, rings, or watch.</label>
+      <label class="loto-check"><input type="checkbox" class="loto-cb" /> Maintaining safe clearance from live 415V busbars (LOTO isolation applied where required).</label>
+      <div class="row" style="margin-top:14px;justify-content:flex-end;">
+        <button type="button" class="sec" id="btnLotoCancel">Cancel</button>
+        <button type="button" class="ok" id="btnLotoConfirm" disabled style="opacity:0.5;">Confirm 415V Safety &amp; Start Camera</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(lotoModal);
+
+  // =========================================================================
+  // FEATURE 1: 415V LOTO SAFETY GATE LOGIC
+  // =========================================================================
+  let lotoAuditStamp = '';
+  const lotoCbs = Array.from(lotoModal.querySelectorAll('.loto-cb'));
+  const btnLotoConfirm = document.getElementById('btnLotoConfirm');
+
+  lotoCbs.forEach(cb => {
+    cb.onchange = () => {
+      const allChecked = lotoCbs.every(c => c.checked);
+      btnLotoConfirm.disabled = !allChecked;
+      btnLotoConfirm.style.opacity = allChecked ? '1' : '0.5';
+    };
+  });
+
+  function promptLotoSafetyGate() {
+    return new Promise(resolve => {
+      lotoCbs.forEach(c => { c.checked = false; });
+      btnLotoConfirm.disabled = true;
+      btnLotoConfirm.style.opacity = '0.5';
+      lotoModal.classList.remove('hidden');
+
+      document.getElementById('btnLotoCancel').onclick = () => {
+        lotoModal.classList.add('hidden');
+        resolve(false);
+      };
+      btnLotoConfirm.onclick = () => {
+        lotoModal.classList.add('hidden');
+        const istTime = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' });
+        lotoAuditStamp = `LOTO_VERIFIED @ ${istTime} IST`;
+        resolve(true);
+      };
+    });
+  }
+
+  // =========================================================================
+  // FEATURE 2: LIVE LASER POINTER + ELECTRICAL STAMP BADGES
+  // =========================================================================
+  let laserHideTimer = null, lastLaserSend = 0, laserActive = false;
+
+  const _prevSetTool = window.setTool;
+  window.setTool = function (tool) {
+    _prevSetTool(tool);
+    ['laser', 'stamp'].forEach(t => {
+      const el = document.getElementById('tool_' + t);
+      if (el) el.className = (t === tool) ? 'active-tool' : 'sec';
+    });
+  };
+
+  function showLaserAt(x, y, visible) {
+    if (!visible) {
+      laserDot.style.display = 'none';
+      return;
+    }
+    laserDot.style.left = (x * 100) + '%';
+    laserDot.style.top = (y * 100) + '%';
+    laserDot.style.display = 'block';
+    if (laserHideTimer) clearTimeout(laserHideTimer);
+    laserHideTimer = setTimeout(() => { laserDot.style.display = 'none'; }, 1600);
+  }
+
+  arCanvas.addEventListener('pointerdown', e => {
+    if (role !== 'eng') return;
+    const pt = getNormCoords(e);
+    if (activeTool === 'laser') {
+      laserActive = true;
+      showLaserAt(pt.x, pt.y, true);
+      sendAR({ type: 'laser', x: pt.x, y: pt.y, visible: true });
+    } else if (activeTool === 'stamp') {
+      const raw = document.getElementById('stampType').value.split('|');
+      const cmd = { type: 'stamp', x: pt.x, y: pt.y, label: raw[0], color: raw[1] || '#ef4444' };
+      window.renderAR(cmd);
+      sendAR(cmd);
+    }
+  });
+
+  arCanvas.addEventListener('pointermove', e => {
+    if (role !== 'eng' || activeTool !== 'laser' || !laserActive) return;
+    const pt = getNormCoords(e);
+    showLaserAt(pt.x, pt.y, true);
+    const now = Date.now();
+    if (now - lastLaserSend > 35) {
+      lastLaserSend = now;
+      sendAR({ type: 'laser', x: pt.x, y: pt.y, visible: true });
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (laserActive) {
+      laserActive = false;
+      sendAR({ type: 'laser', visible: false });
+    }
+  });
+
+  // Extend renderAR to draw crisp industrial Stamp Badges (auto-saved in PNG & PDF)
+  const _prevRenderAR = window.renderAR;
+  window.renderAR = function (cmd) {
+    if (cmd && cmd.type === 'stamp') {
+      const w = arCanvas.width, h = arCanvas.height;
+      const x = cmd.x * w, y = cmd.y * h;
+      const fontSize = Math.max(12, Math.round(w * 0.018));
+      arCtx.save();
+      arCtx.font = `900 ${fontSize}px system-ui, sans-serif`;
+      const textW = arCtx.measureText(cmd.label).width;
+      const padX = 12, padY = 7;
+      const boxW = textW + padX * 2, boxH = fontSize + padY * 2;
+      const bx = Math.max(4, Math.min(w - boxW - 4, x - boxW / 2));
+      const by = Math.max(4, Math.min(h - boxH - 4, y - boxH / 2));
+
+      arCtx.shadowColor = 'rgba(0,0,0,0.75)';
+      arCtx.shadowBlur = 10;
+      arCtx.fillStyle = cmd.color;
+      arCtx.beginPath();
+      arCtx.roundRect ? arCtx.roundRect(bx, by, boxW, boxH, 8) : arCtx.rect(bx, by, boxW, boxH);
+      arCtx.fill();
+
+      arCtx.shadowBlur = 0;
+      arCtx.strokeStyle = '#ffffff';
+      arCtx.lineWidth = 2;
+      arCtx.stroke();
+
+      arCtx.fillStyle = '#ffffff';
+      arCtx.textAlign = 'center';
+      arCtx.textBaseline = 'middle';
+      arCtx.fillText(cmd.label, bx + boxW / 2, by + boxH / 2 + 1);
+      arCtx.restore();
+      return;
+    }
+    if (typeof _prevRenderAR === 'function') _prevRenderAR(cmd);
+  };
+
+  // =========================================================================
+  // FEATURE 3: OPTICAL CAMERA ZOOM (1x–4x) & FRONT/REAR CAMERA SWITCH
+  // =========================================================================
+  let activeMediaCall = null;
+  let currentFacing = 'environment';
+
+  async function applyCameraZoom(zoomFactor) {
+    const val = Math.max(1, Math.min(4, Number(zoomFactor) || 1));
+    const techSlider = document.getElementById('techCamZoom');
+    const techVal = document.getElementById('techCamZoomVal');
+    if (techSlider) techSlider.value = val;
+    if (techVal) techVal.textContent = val.toFixed(1) + 'x';
+
+    const track = localStream && localStream.getVideoTracks()[0];
+    if (track && typeof track.getCapabilities === 'function') {
+      const caps = track.getCapabilities();
+      if (caps && caps.zoom) {
+        const clamped = Math.max(caps.zoom.min, Math.min(caps.zoom.max, val));
+        try {
+          await track.applyConstraints({ advanced: [{ zoom: clamped }] });
+          video.style.transform = '';
+          return;
+        } catch (e) {}
+      }
+    }
+    // Smooth visual fallback if hardware zoom is not supported by this lens
+    video.style.transform = val > 1 ? `scale(${val})` : '';
+    video.style.transformOrigin = 'center center';
+  }
+
+  async function switchElectricianCamera() {
+    if (role !== 'tech' || !localStream) return;
+    currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+    try {
+      // Stop existing video track first so Android hardware releases the camera
+      const oldVideoTrack = localStream.getVideoTracks()[0];
+      if (oldVideoTrack) {
+        oldVideoTrack.stop();
+        localStream.removeTrack(oldVideoTrack);
+      }
+
+      const newCamStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: currentFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      const newVideoTrack = newCamStream.getVideoTracks()[0];
+      localStream.addTrack(newVideoTrack);
+      video.srcObject = localStream;
+      await video.play().catch(() => {});
+
+      // Hot-swap video track inside active WebRTC call without dropping connection
+      if (activeMediaCall && activeMediaCall.peerConnection) {
+        const sender = activeMediaCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) await sender.replaceTrack(newVideoTrack);
+      }
+      applyCameraZoom(1);
+      showToast(`Switched to ${currentFacing === 'environment' ? 'Rear' : 'Front'} Camera.`, true);
+    } catch (err) {
+      showToast('Camera switch failed: ' + err.message);
+    }
+  }
+
+  const btnSwitchCam = document.getElementById('btnSwitchCam');
+  if (btnSwitchCam) btnSwitchCam.onclick = switchElectricianCamera;
+
+  const techZoomEl = document.getElementById('techCamZoom');
+  if (techZoomEl) {
+    techZoomEl.oninput = e => applyCameraZoom(e.target.value);
+  }
+
+  const engZoomEl = document.getElementById('engCamZoom');
+  if (engZoomEl) {
+    engZoomEl.oninput = e => {
+      const val = Number(e.target.value);
+      document.getElementById('engCamZoomVal').textContent = val.toFixed(1) + 'x';
+      sendAR({ type: 'zoom', value: val });
+    };
+  }
+
+  // Hook incoming AR commands on Electrician side for Laser & Remote Zoom
+  const _prevIncomingAR = window.handleIncomingAR;
+  window.handleIncomingAR = function (cmd) {
+    if (cmd && cmd.type === 'laser') {
+      showLaserAt(cmd.x, cmd.y, cmd.visible);
+      return;
+    }
+    if (cmd && cmd.type === 'zoom') {
+      applyCameraZoom(cmd.value);
+      return;
+    }
+    if (typeof _prevIncomingAR === 'function') _prevIncomingAR(cmd);
+  };
+
+  // =========================================================================
+  // FEATURE 4: ANTI-HANG CONNECTION FIX (12s TIMEOUT + INSTANT STAGE UNLOCK)
+  // =========================================================================
+  let connectTimeoutId = null;
+
+  function clearConnectTimer() {
+    if (connectTimeoutId) { clearTimeout(connectTimeoutId); connectTimeoutId = null; }
+  }
+
+  // Override Electrician flow: adds 415V LOTO Gate + Signaling Auto-Reconnect + activeMediaCall tracking
+  window.startElectricianSession = async function () {
+    hideToast();
+    if (!checkConfigReady()) return;
+
+    const clientId = document.getElementById('clientId').value.trim().toUpperCase();
+    const pin = document.getElementById('clientPin').value.trim();
+    if (!clientId || !pin) return showToast('Please enter both Client ID and 4-Digit AMC PIN.');
+
+    // Mandatory 415V LOTO Safety Gate before activating camera
+    const lotoApproved = await promptLotoSafetyGate();
+    if (!lotoApproved) return showToast('415V Safety Gate confirmation is required to start live support.');
+
+    try {
+      setStatus('Verifying AMC...', 'warn');
+      const vRes = await safeFetchJSON(
+        `${GAS_URL}?action=verifyClient&clientId=${encodeURIComponent(clientId)}&pin=${encodeURIComponent(pin)}`
+      );
+      if (!vRes.ok) {
+        setStatus('Verification Failed', 'err');
+        return showToast(vRes.error || 'Invalid Client ID or PIN.');
+      }
+
+      setStatus('Starting Camera...', 'warn');
+      currentFacing = 'environment';
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: true
+      });
+      video.srcObject = localStream;
+      video.muted = true;
+      await video.play().catch(() => {});
+
+      sessionMeta = {
+        sessionId: '',
+        clientId,
+        companyName: vRes.companyName || clientId,
+        plantLocation: vRes.plantLocation || '',
+        panelAssetId: document.getElementById('assetId').value.trim() || 'Not Specified',
+        faultCategory: document.getElementById('faultCat').value,
+        electricianName: document.getElementById('techName').value.trim() || 'Site Electrician',
+        engineerName: 'Pune Support',
+        lotoSafetyLog: lotoAuditStamp,
+        startTime: new Date().toISOString()
+      };
+
+      if (peer) { try { peer.destroy(); } catch (e) {} }
+      const activeIce = typeof getActiveIceConfig === 'function' ? await getActiveIceConfig() : ICE_CONFIG;
+      currentRoom = 'ARY-' + Math.floor(1000 + Math.random() * 9000);
+      peer = new Peer(currentRoom, { config: activeIce });
+
+      peer.on('disconnected', () => {
+        if (peer && !peer.destroyed) peer.reconnect();
+      });
+
+      peer.on('error', err => {
+        setStatus('Connection Error', 'err');
+        showToast('WebRTC Error: ' + err.message);
+      });
+
+      peer.on('open', async () => {
+        document.getElementById('setupCard').classList.add('hidden');
+        document.getElementById('roomBanner').classList.remove('hidden');
+        document.getElementById('stageSection').classList.remove('hidden');
+        document.getElementById('displayRoomCode').textContent = currentRoom;
+        document.getElementById('hudLabel').textContent = `${sessionMeta.companyName} | ${lotoAuditStamp}`;
+        resizeCanvases();
+
+        try {
+          const sRes = await safeFetchJSON(GAS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'startSession',
+              clientId: sessionMeta.clientId,
+              companyName: sessionMeta.companyName,
+              panelAssetId: sessionMeta.panelAssetId,
+              faultCategory: sessionMeta.faultCategory,
+              electricianName: sessionMeta.electricianName,
+              roomCode: currentRoom,
+              lotoSafetyLog: lotoAuditStamp
+            })
+          });
+          sessionMeta.sessionId = sRes.sessionId || ('AR-' + Date.now());
+        } catch (logErr) {
+          showToast('Camera live, Sheet log warning: ' + logErr.message, true);
+        }
+        setStatus('Live — Keep Screen Awake', 'ok');
+      });
+
+      peer.on('connection', conn => {
+        dataConn = conn;
+        dataConn.on('open', () => {
+          dataConn.send({ type: 'meta', meta: sessionMeta });
+        });
+        dataConn.on('data', msg => {
+          if (msg.type === 'request-video' && msg.engineerPeerId) {
+            if (activeMediaCall) { try { activeMediaCall.close(); } catch (e) {} }
+            activeMediaCall = peer.call(msg.engineerPeerId, localStream);
+            attachIceMonitor(activeMediaCall, 'Connected to Pune Engineer');
+            activeMediaCall.on('stream', engAudio => playRemoteAudio(engAudio));
+            setStatus('Streaming to Pune', 'ok');
+            return;
+          }
+          window.handleIncomingAR(msg);
+        });
+      });
+
+    } catch (err) {
+      setStatus('Ready (Online)', 'err');
+      showToast('Could not start session: ' + err.message);
+    }
+  };
+
+  // Override Engineer flow: 12-second timeout + instant stage entry on DataChannel open + Retry Video
+  window.joinAsEngineer = async function () {
+    hideToast();
+    clearConnectTimer();
+    if (!checkConfigReady()) return;
+
+    const room = document.getElementById('joinRoomCode').value.trim().toUpperCase();
+    if (!room) return showToast('Enter the Electrician Room Code (e.g. ARY-3513).');
+    sessionMeta.engineerName = document.getElementById('engName').value.trim() || 'Pune Engineer';
+    currentRoom = room;
+
+    try {
+      setStatus('Dialing ' + room + '...', 'warn');
+
+      // Load E-Plan snippets non-blocking
+      safeFetchJSON(`${GAS_URL}?action=getDrawings`).then(dRes => {
+        if (dRes.ok && Array.isArray(dRes.drawings)) {
+          const sel = document.getElementById('eplanSelect');
+          sel.innerHTML = '<option value="">-- Select E-Plan from Google Sheet --</option>';
+          dRes.drawings.forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d.url;
+            opt.textContent = `[${d.panelType}] ${d.title}`;
+            sel.appendChild(opt);
+          });
+        }
+      }).catch(() => {});
+
+      let audioStream = null;
+      try {
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (micErr) {
+        const ac = new AudioContext();
+        audioStream = ac.createMediaStreamDestination().stream;
+      }
+
+      if (peer) { try { peer.destroy(); } catch (e) {} }
+      const activeIce = typeof getActiveIceConfig === 'function' ? await getActiveIceConfig() : ICE_CONFIG;
+      peer = new Peer(undefined, { config: activeIce });
+
+      let dataOpened = false;
+      let myIdCache = '';
+
+      // 12-Second Anti-Hang Diagnostic Timer
+      connectTimeoutId = setTimeout(() => {
+        if (!dataOpened) {
+          setStatus('Connection Timed Out', 'err');
+          showToast(
+            `Room ${room} did not respond in 12s. Make sure: (1) Electrician is on a SEPARATE device with Chrome open & screen awake, and (2) METERED_TURN_API_URL is set if using 4G + Wi-Fi.`
+          );
+        }
+      }, 12000);
+
+      peer.on('error', err => {
+        clearConnectTimer();
+        setStatus('Connection Error', 'err');
+        if (err.type === 'peer-unavailable') {
+          showToast(`Room ${room} is offline or was closed. Ask the electrician to keep their screen open or start a fresh session.`);
+        } else {
+          showToast(`Connection failed (${err.type}): ${err.message}`);
+        }
+      });
+
+      peer.on('call', call => {
+        activeMediaCall = call;
+        call.answer(audioStream);
+        attachIceMonitor(call, 'LIVE SITE FEED');
+
+        call.on('stream', async remoteStream => {
+          document.getElementById('hudLabel').textContent = 'LIVE SITE FEED — Draw, Laser, Stamp or E-Plan';
+          if (video.srcObject !== remoteStream) {
+            video.srcObject = remoteStream;
+            video.muted = false;
+            try { await video.play(); }
+            catch (e) { video.muted = true; await video.play().catch(() => {}); addUnmuteButtonIfNeeded(); }
+          }
+          setStatus('Live Video Connected', 'ok');
+          resizeCanvases();
+        });
+      });
+
+      peer.on('open', myPeerId => {
+        myIdCache = myPeerId;
+        setStatus('Opening AR Channel...', 'warn');
+        dataConn = peer.connect(room, { reliable: true });
+
+        dataConn.on('open', () => {
+          dataOpened = true;
+          clearConnectTimer();
+
+          // Open Stage IMMEDIATELY so 1-Bar HD Photo, Laser, Stamps & Captions work even while video connects
+          document.getElementById('setupCard').classList.add('hidden');
+          document.getElementById('roomBanner').classList.remove('hidden');
+          document.getElementById('stageSection').classList.remove('hidden');
+          document.getElementById('engToolbar').classList.remove('hidden');
+          retryBtn.classList.remove('hidden');
+          document.getElementById('displayRoomCode').textContent = room;
+          document.getElementById('hudLabel').textContent = 'AR Channel Ready — Waiting for site video (or click 1-Bar HD Photo)';
+          setStatus('AR Ready — Loading Video...', 'warn');
+          resizeCanvases();
+
+          dataConn.send({ type: 'request-video', engineerPeerId: myPeerId });
+        });
+
+        dataConn.on('data', msg => {
+          if (msg && msg.type === 'meta' && msg.meta) {
+            sessionMeta = { ...msg.meta, engineerName: sessionMeta.engineerName };
+          }
+        });
+
+        dataConn.on('error', err => {
+          showToast('DataChannel error: ' + err.message);
+        });
+      });
+
+      retryBtn.onclick = () => {
+        if (dataConn && dataConn.open && myIdCache) {
+          setStatus('Retrying Video...', 'warn');
+          dataConn.send({ type: 'request-video', engineerPeerId: myIdCache });
+        }
+      };
+
+    } catch (err) {
+      clearConnectTimer();
+      setStatus('Ready (Online)', 'err');
+      showToast('Engineer connection error: ' + err.message);
     }
   };
 })();
