@@ -949,5 +949,267 @@
     function getColor() { return document.getElementById('drawColor').value; }
     function sendAR(obj) { if (dataConn && dataConn.open) dataConn.send(obj); }
   </script>
+<script>
+  // =========================================================================
+  // BLACK-SCREEN FIX PATCH (Reversed Video Call + Auto-TURN + Live Diagnostics)
+  // Paste your Metered Open Relay API URL below for 4G/5G cross-network video:
+  // =========================================================================
+  const METERED_TURN_API_URL = 'https://YOUR_APP.metered.live/api/v1/turn/credentials?apiKey=b2ecd747e1cec8843af910da7c71a2422913'; // e.g. 'https://yourapp.metered.live/api/v1/turn/credentials?apiKey=XXXX'
+
+  async function getActiveIceConfig() {
+    if (METERED_TURN_API_URL) {
+      try {
+        const res = await fetch(METERED_TURN_API_URL);
+        const servers = await res.json();
+        if (Array.isArray(servers) && servers.length > 0) {
+          return { iceServers: servers };
+        }
+      } catch (e) {
+        showToast('TURN API fetch failed — falling back to STUN only.', true);
+      }
+    }
+    return ICE_CONFIG;
+  }
+
+  function playRemoteAudio(stream) {
+    let audioEl = document.getElementById('remoteAudioEl');
+    if (!audioEl) {
+      audioEl = document.createElement('audio');
+      audioEl.id = 'remoteAudioEl';
+      audioEl.autoplay = true;
+      document.body.appendChild(audioEl);
+    }
+    audioEl.srcObject = stream;
+    audioEl.play().catch(() => {});
+  }
+
+  function attachIceMonitor(call, roleLabel) {
+    const pc = call.peerConnection;
+    if (!pc) return;
+    pc.addEventListener('iceconnectionstatechange', () => {
+      const st = pc.iceConnectionState;
+      document.getElementById('hudLabel').textContent = `${roleLabel} | Network: ${st.toUpperCase()}`;
+      if (st === 'failed' || st === 'disconnected') {
+        showToast('Video blocked by 4G/Wi-Fi firewall (ICE ' + st + '). Paste your free Metered TURN API URL into METERED_TURN_API_URL.');
+      }
+    });
+  }
+
+  function addUnmuteButtonIfNeeded() {
+    if (document.getElementById('btnUnmuteSite')) return;
+    const btn = document.createElement('button');
+    btn.id = 'btnUnmuteSite';
+    btn.type = 'button';
+    btn.className = 'ok';
+    btn.textContent = 'Enable Site Audio';
+    btn.onclick = () => {
+      video.muted = false;
+      video.play().catch(() => {});
+      btn.remove();
+    };
+    document.querySelector('#roomBanner .row:last-child').prepend(btn);
+  }
+
+  // Resume phone camera automatically when Electrician returns from WhatsApp
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && role === 'tech' && localStream) {
+      video.play().catch(() => {});
+    }
+  });
+
+  // 1. FIXED SITE ELECTRICIAN FLOW (Electrician initiates video call to Engineer)
+  window.startElectricianSession = async function () {
+    hideToast();
+    if (!checkConfigReady()) return;
+
+    const clientId = document.getElementById('clientId').value.trim().toUpperCase();
+    const pin = document.getElementById('clientPin').value.trim();
+    if (!clientId || !pin) return showToast('Please enter both Client ID and 4-Digit AMC PIN.');
+
+    try {
+      setStatus('Verifying AMC...', 'warn');
+      const vRes = await safeFetchJSON(
+        `${GAS_URL}?action=verifyClient&clientId=${encodeURIComponent(clientId)}&pin=${encodeURIComponent(pin)}`
+      );
+      if (!vRes.ok) {
+        setStatus('Verification Failed', 'err');
+        return showToast(vRes.error || 'Invalid Client ID or PIN.');
+      }
+
+      setStatus('Starting Camera...', 'warn');
+      localStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: true
+      });
+      video.srcObject = localStream;
+      video.muted = true;
+      await video.play().catch(() => {});
+
+      sessionMeta = {
+        sessionId: '',
+        clientId,
+        companyName: vRes.companyName || clientId,
+        plantLocation: vRes.plantLocation || '',
+        panelAssetId: document.getElementById('assetId').value.trim() || 'Not Specified',
+        faultCategory: document.getElementById('faultCat').value,
+        electricianName: document.getElementById('techName').value.trim() || 'Site Electrician',
+        engineerName: 'Pune Support',
+        startTime: new Date().toISOString()
+      };
+
+      const activeIce = await getActiveIceConfig();
+      currentRoom = 'ARY-' + Math.floor(1000 + Math.random() * 9000);
+      peer = new Peer(currentRoom, { config: activeIce });
+
+      peer.on('error', err => {
+        setStatus('Connection Error', 'err');
+        showToast('WebRTC Error: ' + err.message);
+      });
+
+      peer.on('open', async () => {
+        document.getElementById('setupCard').classList.add('hidden');
+        document.getElementById('roomBanner').classList.remove('hidden');
+        document.getElementById('stageSection').classList.remove('hidden');
+        document.getElementById('displayRoomCode').textContent = currentRoom;
+        document.getElementById('hudLabel').textContent = `${sessionMeta.companyName} | Waiting for Engineer`;
+        resizeCanvases();
+
+        try {
+          const sRes = await safeFetchJSON(GAS_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'startSession',
+              clientId: sessionMeta.clientId,
+              companyName: sessionMeta.companyName,
+              panelAssetId: sessionMeta.panelAssetId,
+              faultCategory: sessionMeta.faultCategory,
+              electricianName: sessionMeta.electricianName,
+              roomCode: currentRoom
+            })
+          });
+          sessionMeta.sessionId = sRes.sessionId || ('AR-' + Date.now());
+        } catch (logErr) {
+          showToast('Camera live, Sheet log warning: ' + logErr.message, true);
+        }
+        setStatus('Live — Keep Screen Open', 'ok');
+      });
+
+      peer.on('connection', conn => {
+        dataConn = conn;
+        dataConn.on('open', () => {
+          dataConn.send({ type: 'meta', meta: sessionMeta });
+        });
+        dataConn.on('data', msg => {
+          // KEY FIX: Engineer requests video -> Electrician initiates call with camera stream
+          if (msg.type === 'request-video' && msg.engineerPeerId) {
+            const outCall = peer.call(msg.engineerPeerId, localStream);
+            attachIceMonitor(outCall, 'Connected to Pune Engineer');
+            outCall.on('stream', engAudio => playRemoteAudio(engAudio));
+            setStatus('Streaming to Pune', 'ok');
+            return;
+          }
+          handleIncomingAR(msg);
+        });
+      });
+
+    } catch (err) {
+      setStatus('Ready (Online)', 'err');
+      showToast('Could not start session: ' + err.message);
+    }
+  };
+
+  // 2. FIXED PUNE ENGINEER FLOW (Connects DataChannel, then receives full camera call)
+  window.joinAsEngineer = async function () {
+    hideToast();
+    if (!checkConfigReady()) return;
+
+    const room = document.getElementById('joinRoomCode').value.trim().toUpperCase();
+    if (!room) return showToast('Enter the Electrician Room Code (e.g. ARY-4821).');
+    sessionMeta.engineerName = document.getElementById('engName').value.trim() || 'Pune Engineer';
+    currentRoom = room;
+
+    try {
+      setStatus('Connecting to Site...', 'warn');
+
+      try {
+        const dRes = await safeFetchJSON(`${GAS_URL}?action=getDrawings`);
+        if (dRes.ok && Array.isArray(dRes.drawings)) {
+          const sel = document.getElementById('eplanSelect');
+          sel.innerHTML = '<option value="">-- Select E-Plan from Google Sheet --</option>';
+          dRes.drawings.forEach(d => {
+            const opt = document.createElement('option');
+            opt.value = d.url;
+            opt.textContent = `[${d.panelType}] ${d.title}`;
+            sel.appendChild(opt);
+          });
+        }
+      } catch (e) {}
+
+      let audioStream = null;
+      try {
+        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (micErr) {
+        showToast('Mic unavailable — connecting in silent visual AR mode.', true);
+        const ac = new AudioContext();
+        audioStream = ac.createMediaStreamDestination().stream;
+      }
+
+      const activeIce = await getActiveIceConfig();
+      peer = new Peer(undefined, { config: activeIce });
+
+      peer.on('error', err => {
+        setStatus('Connection Error', 'err');
+        showToast('Connection failed for ' + room + ': ' + err.message);
+      });
+
+      // Listen for incoming camera call from the Site Electrician
+      peer.on('call', call => {
+        call.answer(audioStream);
+        attachIceMonitor(call, 'LIVE SITE FEED');
+
+        call.on('stream', async remoteStream => {
+          document.getElementById('setupCard').classList.add('hidden');
+          document.getElementById('roomBanner').classList.remove('hidden');
+          document.getElementById('stageSection').classList.remove('hidden');
+          document.getElementById('engToolbar').classList.remove('hidden');
+          document.getElementById('displayRoomCode').textContent = room;
+
+          if (video.srcObject !== remoteStream) {
+            video.srcObject = remoteStream;
+            video.muted = false;
+            try {
+              await video.play();
+            } catch (autoplayErr) {
+              // Chrome blocked unmuted autoplay -> start muted and show 1-tap unmute button
+              video.muted = true;
+              await video.play().catch(() => {});
+              addUnmuteButtonIfNeeded();
+            }
+          }
+          setStatus('Connected to Site', 'ok');
+          resizeCanvases();
+        });
+      });
+
+      peer.on('open', myPeerId => {
+        dataConn = peer.connect(room, { reliable: true });
+        dataConn.on('open', () => {
+          // Ask Electrician's phone to initiate the video call to us
+          dataConn.send({ type: 'request-video', engineerPeerId: myPeerId });
+        });
+        dataConn.on('data', msg => {
+          if (msg.type === 'meta' && msg.meta) {
+            sessionMeta = { ...msg.meta, engineerName: sessionMeta.engineerName };
+          }
+        });
+      });
+
+    } catch (err) {
+      setStatus('Ready (Online)', 'err');
+      showToast('Engineer connection error: ' + err.message);
+    }
+  };
+</script>
 </body>
 </html>
