@@ -957,7 +957,7 @@
   // BLACK-SCREEN FIX PATCH (Reversed Video Call + Auto-TURN + Live Diagnostics)
   // Paste your Metered Open Relay API URL below for 4G/5G cross-network video:
   // =========================================================================
-  const METERED_TURN_API_URL = 'https://YOUR_APP.metered.live/api/v1/turn/credentials?apiKey=b2ecd747e1cec8843af910da7c71a2422913'
+  const METERED_TURN_API_URL = ''; // e.g. 'https://yourapp.metered.live/api/v1/turn/credentials?apiKey=XXXX'
 
   async function getActiveIceConfig() {
     if (METERED_TURN_API_URL) {
@@ -2822,6 +2822,240 @@
 
     doc.save(`Aryavarta_AR_Report_${sid}.pdf`);
   };
+})();
+</script>
+<script>
+(() => {
+  // =========================================================================
+  // MOBILE FIX PATCH: ANDROID EXCLUSIVE-MIC CAPTION HANDOFF + CAMERA FALLBACK
+  // =========================================================================
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const engAudioSenders = [];
+  const engMicTracks = [];
+
+  // Track WebRTC audio senders so mobile can hand off the mic to SpeechRecognition
+  const _origAddTrack = RTCPeerConnection.prototype.addTrack;
+  RTCPeerConnection.prototype.addTrack = function (track, ...streams) {
+    const sender = _origAddTrack.apply(this, [track, ...streams]);
+    if (track && track.kind === 'audio') {
+      engAudioSenders.push({ pc: this, sender });
+    }
+    return sender;
+  };
+
+  // Wrap getUserMedia: (1) track Engineer mic streams, (2) add video-only fallback & clear permission help
+  const _origGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async function (constraints) {
+    try {
+      const stream = await _origGetUserMedia(constraints);
+      if (role === 'eng' && constraints && constraints.audio) {
+        stream.getAudioTracks().forEach(t => engMicTracks.push(t));
+      }
+      return stream;
+    } catch (err) {
+      // If Electrician mic is blocked/busy, retry with Video-Only so live AR still starts
+      if (role === 'tech' && constraints && constraints.video && constraints.audio) {
+        try {
+          const videoOnly = await _origGetUserMedia({ video: constraints.video, audio: false });
+          showToast('Mic blocked — started in Video-Only AR mode. Use captions or allow Mic in Chrome settings.', true);
+          return videoOnly;
+        } catch (vErr) {
+          throw new Error(
+            'Camera blocked. Tap the slider icon next to the website URL -> Permissions -> Allow Camera & Mic, then reload.'
+          );
+        }
+      }
+      throw err;
+    }
+  };
+
+  function createSilentAudioTrack() {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const dst = ac.createMediaStreamDestination();
+    return dst.stream.getAudioTracks()[0];
+  }
+
+  async function releaseMobileMicForCaptions() {
+    if (!isMobileDevice) return;
+    const silentTrack = createSilentAudioTrack();
+    for (const item of engAudioSenders) {
+      if (item.pc.connectionState !== 'closed' && item.sender) {
+        const oldTrack = item.sender.track;
+        try { await item.sender.replaceTrack(silentTrack); } catch (e) {}
+        if (oldTrack && oldTrack !== silentTrack) {
+          try { oldTrack.stop(); } catch (e) {}
+        }
+      }
+    }
+    while (engMicTracks.length) {
+      const t = engMicTracks.pop();
+      try { t.stop(); } catch (e) {}
+    }
+    // Brief pause for Android AudioManager to free exclusive mic focus
+    await new Promise(r => setTimeout(r, 300));
+  }
+
+  async function restoreMobileMicAfterCaptions() {
+    if (!isMobileDevice) return;
+    await new Promise(r => setTimeout(r, 250));
+    try {
+      const freshStream = await _origGetUserMedia({ audio: true, video: false });
+      const freshTrack = freshStream.getAudioTracks()[0];
+      if (!freshTrack) return;
+      engMicTracks.push(freshTrack);
+      for (const item of engAudioSenders) {
+        if (item.pc.connectionState !== 'closed' && item.sender) {
+          try { await item.sender.replaceTrack(freshTrack); } catch (e) {}
+        }
+      }
+    } catch (e) {
+      console.warn('Could not restore mobile voice mic:', e.message);
+    }
+  }
+
+  // Add 1-Tap Quick Factory Phrases below the manual caption box
+  const manualCapInput = document.getElementById('manualCapInput');
+  if (manualCapInput && manualCapInput.parentElement) {
+    const quickRow = document.createElement('div');
+    quickRow.className = 'row';
+    quickRow.style.marginTop = '8px';
+    const phrases = [
+      'Hold phone steady',
+      'ISOLATE MCB FIRST',
+      'Check 24V DC here',
+      'Move closer to terminals',
+      'MCB बंद करा (Isolate)'
+    ];
+    phrases.forEach(text => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sec';
+      b.style.cssText = 'padding:5px 9px;font-size:11px;';
+      b.textContent = text;
+      b.onclick = () => {
+        const sel = document.getElementById('capLang');
+        const lang = sel ? sel.options[sel.selectedIndex].text.split(' ')[0] : 'QUICK';
+        showLocalAndRemoteCaption(text, lang);
+      };
+      quickRow.appendChild(b);
+    });
+    manualCapInput.parentElement.after(quickRow);
+  }
+
+  let capHideTimer = null;
+  let mobileRec = null;
+  let mobileCapActive = false;
+
+  function showLocalAndRemoteCaption(text, langLabel) {
+    const box = document.getElementById('arCaptionBox');
+    if (box) {
+      if (!text) {
+        box.style.display = 'none';
+      } else {
+        const safe = String(text).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+        box.innerHTML = `<small>PUNE ENGINEER (${langLabel || 'LIVE'})</small>${safe}`;
+        box.style.display = 'block';
+        if (capHideTimer) clearTimeout(capHideTimer);
+        capHideTimer = setTimeout(() => { box.style.display = 'none'; }, 9000);
+      }
+    }
+    sendAR({ type: 'caption', text, langLabel: langLabel || 'LIVE' });
+  }
+
+  function updateMobileCapBtn() {
+    const btn = document.getElementById('btnToggleMicCap');
+    if (!btn) return;
+    btn.textContent = mobileCapActive ? 'Stop Voice Captions (LIVE)' : 'Start Voice Captions';
+    btn.className = mobileCapActive ? 'cap-live-btn' : 'sec';
+  }
+
+  async function startMobileSafeCaptions() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      return showToast('Speech recognition unsupported in this browser. Use Quick Phrases or "Flash on Screen".');
+    }
+
+    mobileCapActive = true;
+    updateMobileCapBtn();
+
+    if (isMobileDevice) {
+      showToast('Mobile Caption Mode: Voice call mic paused while speaking live captions.', true);
+      await releaseMobileMicForCaptions();
+    }
+
+    const launchRecognizer = () => {
+      if (!mobileCapActive) return;
+      mobileRec = new SpeechRec();
+      mobileRec.lang = document.getElementById('capLang').value;
+      // Android Chrome drops speech in continuous=true mode; single-utterance loop is reliable
+      mobileRec.continuous = !isMobileDevice;
+      mobileRec.interimResults = true;
+
+      mobileRec.onresult = event => {
+        let transcript = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        transcript = transcript.trim();
+        if (transcript) {
+          const sel = document.getElementById('capLang');
+          const lang = sel ? sel.options[sel.selectedIndex].text.split(' ')[0] : 'LIVE';
+          showLocalAndRemoteCaption(transcript, lang);
+        }
+      };
+
+      mobileRec.onerror = ev => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          mobileCapActive = false;
+          updateMobileCapBtn();
+          showToast('Mic permission denied for captions. Enable Microphone in Chrome Site Settings.');
+        } else if (ev.error === 'audio-capture') {
+          showToast('Android mic busy — tap Stop & Start Voice Captions again.', true);
+        }
+      };
+
+      mobileRec.onend = () => {
+        if (mobileCapActive) {
+          setTimeout(launchRecognizer, isMobileDevice ? 250 : 100);
+        }
+      };
+
+      try { mobileRec.start(); } catch (e) {}
+    };
+
+    launchRecognizer();
+  }
+
+  async function stopMobileSafeCaptions() {
+    mobileCapActive = false;
+    if (mobileRec) {
+      try { mobileRec.stop(); } catch (e) {}
+      mobileRec = null;
+    }
+    updateMobileCapBtn();
+    if (isMobileDevice) {
+      await restoreMobileMicAfterCaptions();
+      showToast('Voice captions stopped — live call audio restored.', true);
+    }
+  }
+
+  // Override previous caption buttons cleanly
+  const btnCap = document.getElementById('btnToggleMicCap');
+  if (btnCap) {
+    btnCap.onclick = () => {
+      if (mobileCapActive) stopMobileSafeCaptions();
+      else startMobileSafeCaptions();
+    };
+  }
+  const capLangEl = document.getElementById('capLang');
+  if (capLangEl) {
+    capLangEl.onchange = async () => {
+      if (mobileCapActive) {
+        await stopMobileSafeCaptions();
+        await startMobileSafeCaptions();
+      }
+    };
+  }
 })();
 </script>
 </body>
